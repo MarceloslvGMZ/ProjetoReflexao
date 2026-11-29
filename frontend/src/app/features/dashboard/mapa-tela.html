@@ -14,7 +14,7 @@
     <div class="flex items-start justify-between gap-3">
       <div>
         <h1 class="font-display text-xl font-extrabold tracking-tight text-tinta">Mapa da frota</h1>
-        <p class="text-xs text-slate-500">Selecione um ônibus para ver a rota no mapa.</p>
+        <p class="text-xs text-slate-500">Selecione na lista ou clique no ônibus no mapa para acompanhar.</p>
       </div>
       <a routerLink="/dashboard" [class]="btnSecundario">Voltar</a>
     </div>
@@ -23,9 +23,23 @@
       [valor]="termo()"
       rotulo="Buscar ônibus"
       [exibirRotulo]="true"
-      placeholder="Placa, modelo ou rota"
+      placeholder="Placa, modelo, rota ou motorista"
       (valorChange)="termo.set($event)"
     />
+
+    <button
+      type="button"
+      class="w-full rounded-xl border px-3 py-2 text-left text-sm font-medium"
+      [class.border-primaria-300]="soAoVivo()"
+      [class.bg-primaria-50]="soAoVivo()"
+      [class.text-primaria-800]="soAoVivo()"
+      [class.border-stone-300]="!soAoVivo()"
+      [class.text-slate-700]="!soAoVivo()"
+      [attr.aria-pressed]="soAoVivo()"
+      (click)="alternarSoAoVivo()"
+    >
+      {{ soAoVivo() ? 'Mostrando só ao vivo' : 'Filtrar: só ao vivo' }}
+    </button>
 
     <ul class="min-h-0 flex-1 touch-pan-y space-y-1 overflow-y-auto overscroll-contain" aria-label="Ônibus">
       @for (veiculo of filtrados(); track veiculo.id) {
@@ -37,7 +51,12 @@
             [attr.aria-pressed]="escolhido() === veiculo.id"
             (click)="escolher(veiculo.id)"
           >
-            <span class="block text-sm font-semibold text-slate-800">{{ veiculo.placa }}</span>
+            <span class="flex items-center justify-between gap-2">
+              <span class="block text-sm font-semibold text-slate-800">{{ veiculo.placa }}</span>
+              @if (quemCompartilha(veiculo.id); as motorista) {
+                <span class="shrink-0 rounded-full bg-primaria-100 px-2 py-0.5 text-[10px] font-semibold text-primaria-800">Ao vivo</span>
+              }
+            </span>
             <span class="block truncate text-xs text-slate-500">
               {{ veiculo.modelo }}
               @if (veiculo.rotas.length === 0) {
@@ -46,10 +65,15 @@
                 · {{ nomesDasRotas(veiculo) }}
               }
             </span>
+            @if (quemCompartilha(veiculo.id); as motorista) {
+              <span class="mt-0.5 block truncate text-xs text-primaria-700">{{ motorista }}</span>
+            }
           </button>
         </li>
       } @empty {
-        <li class="px-1 text-sm text-slate-500">Nenhum ônibus encontrado.</li>
+        <li class="px-1 text-sm text-slate-500">
+          {{ soAoVivo() ? 'Nenhum ônibus compartilhando agora.' : 'Nenhum ônibus encontrado.' }}
+        </li>
       }
     </ul>
 
@@ -112,40 +136,55 @@
       <app-mapa-operacional
         [veiculos]="veiculos()"
         [trajetos]="trajetos()"
+        [linhaRestante]="linhaRestante()"
         [seguirId]="seguirId()"
         [iniciarVazio]="true"
         [interativo]="true"
         (seguirInterrompido)="aoInterromperSeguir()"
+        (veiculoClicado)="aoClicarVeiculoNoMapa($event)"
       />
 
       @if (statusMapa(); as status) {
         <div class="pointer-events-none absolute bottom-3 left-3 right-3 z-[1100] flex flex-col gap-2 sm:right-auto sm:max-w-md">
-          <div class="rounded-xl bg-papel-cartao/95 px-3 py-2 text-xs text-slate-700 shadow-sm">
-            @if (status.placa || status.rota) {
+          <div class="pointer-events-auto rounded-xl bg-papel-cartao/95 px-3 py-2 text-xs text-slate-700 shadow-sm">
+            @if (status.placa || status.rota || status.motorista) {
               <p class="font-semibold text-tinta">
                 @if (status.placa) { {{ status.placa }} }
                 @if (status.placa && status.rota) { · }
                 @if (status.rota) { {{ status.rota }} }
               </p>
+              @if (status.motorista) {
+                <p class="mt-0.5 text-slate-600">Compartilhado por {{ status.motorista }}</p>
+              }
             }
             @if (status.estimativa) {
-              <p class="mt-0.5 text-slate-600">Estimativa ida: {{ status.estimativa }}</p>
+              <p class="mt-0.5 text-slate-600">
+                {{ status.estimativaRestante ? 'Até o destino agora' : 'Estimativa ida' }}: {{ status.estimativa }}
+              </p>
             }
             @if (status.atualizado) {
               <p class="mt-0.5 text-slate-500">Atualizado {{ status.atualizado }}</p>
             }
             @if (status.acompanhando) {
-              <p class="mt-0.5 font-medium text-primaria-700">Acompanhando no mapa</p>
+              <div class="mt-2 flex flex-wrap items-center gap-2">
+                <p class="font-medium text-primaria-700">Acompanhando no mapa</p>
+                <button type="button" class="shrink-0" [class]="btnSecundario" (click)="pararAcompanhar()">Parar</button>
+              </div>
             } @else if (status.pausado) {
-              <div class="pointer-events-auto mt-2 flex items-center gap-2">
+              <div class="mt-2 flex flex-wrap items-center gap-2">
                 <p class="text-slate-600">Acompanhamento pausado ao mover o mapa.</p>
                 <button type="button" class="shrink-0" [class]="btnPrimario" (click)="retomarAcompanhar()">Retomar</button>
               </div>
             }
-            @if (trajetos().length) {
+            @if (trajetos().length || linhaRestante().length) {
               <p class="mt-2 flex flex-wrap gap-3 font-medium">
-                <span class="inline-flex items-center gap-1.5"><span class="inline-block h-1.5 w-5 rounded-full bg-[#15803d]"></span> Ida</span>
-                <span class="inline-flex items-center gap-1.5"><span class="inline-block h-1.5 w-5 rounded-full bg-[#1d4ed8]"></span> Volta</span>
+                @if (trajetos().length) {
+                  <span class="inline-flex items-center gap-1.5"><span class="inline-block h-1.5 w-5 rounded-full bg-[#15803d]"></span> Ida</span>
+                  <span class="inline-flex items-center gap-1.5"><span class="inline-block h-1.5 w-5 rounded-full bg-[#1d4ed8]"></span> Volta</span>
+                }
+                @if (linhaRestante().length) {
+                  <span class="inline-flex items-center gap-1.5"><span class="inline-block h-1.5 w-5 rounded-full bg-[#c2410c]"></span> Até o destino</span>
+                }
               </p>
             }
           </div>

@@ -1,6 +1,6 @@
 <app-page-header
   titulo="Compartilhar localização"
-  descricao="Escolha o ônibus e confirme o uso da localização deste celular. A tela precisa permanecer aberta."
+  descricao="Escolha o ônibus e confirme o uso da localização deste celular. Tentamos manter a tela ligada enquanto compartilha."
 />
 
 <section class="mt-6 max-w-lg rounded-2xl border border-slate-200 bg-white p-5">
@@ -63,6 +63,14 @@
           {{ envio() === 'enviado' ? 'Enviado' : envio() === 'falhou' ? 'Falhou' : 'Aguardando' }}
         </dd>
       </div>
+      @if (compartilhando()) {
+        <div class="flex justify-between gap-4">
+          <dt>Tela</dt>
+          <dd class="font-medium text-slate-900">
+            {{ telaTravada() ? 'Mantida ligada' : 'Pode apagar (navegador sem Wake Lock)' }}
+          </dd>
+        </div>
+      }
     </dl>
   }
 </section>

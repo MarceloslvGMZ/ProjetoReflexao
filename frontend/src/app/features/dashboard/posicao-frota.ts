@@ -33,7 +33,7 @@ export function paraVeiculos(posicoes: readonly PosicaoFrota[]): VeiculoMapa[] {
       placa: posicao.placa,
       modelo: posicao.modelo ?? '',
       rota: posicao.rota ?? 'Sem rota ativa',
-      motorista: posicao.motorista ?? 'Sem motorista na rota',
+      motorista: posicao.motorista ?? 'Quem compartilha não identificado',
       atualizadoEm: posicao.atualizadoEm,
       latitude: posicao.latitude,
       longitude: posicao.longitude,

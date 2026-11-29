@@ -1,5 +1,7 @@
 export const COR_IDA = '#15803d';
 export const COR_VOLTA = '#1d4ed8';
+/** Caminho recalculado da posição atual até o destino (desvio / rota auxiliar). */
+export const COR_RESTANTE = '#c2410c';
 
 /** Afasta a volta da ida quando as duas passam pela mesma rua. */
 export const DESLOCAMENTO_VOLTA_M = 16;

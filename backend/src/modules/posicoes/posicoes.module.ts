@@ -4,6 +4,7 @@ import { AuthModule } from '../auth/auth.module.js';
 import { OnibusModule } from '../onibus/onibus.module.js';
 import { PessoasModule } from '../pessoas/pessoas.module.js';
 import { RotasModule } from '../rotas/rotas.module.js';
+import { UsuariosModule } from '../usuarios/usuarios.module.js';
 import { PosicaoRepository } from './domain/posicao.repository.js';
 import { PosicoesController } from './infrastructure/http/posicoes.controller.js';
 import { PosicaoOrmEntity } from './infrastructure/persistence/posicao.orm-entity.js';
@@ -20,6 +21,7 @@ import { RegistrarPosicaoUseCase } from './use-cases/registrar-posicao.use-case.
     OnibusModule,
     RotasModule,
     PessoasModule,
+    UsuariosModule,
   ],
   controllers: [PosicoesController],
   providers: [

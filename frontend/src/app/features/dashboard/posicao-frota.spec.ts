@@ -38,10 +38,10 @@ describe('paraVeiculos', () => {
     expect(paraVeiculos([{ ...posicao, desatualizada: true }])).toEqual([]);
   });
 
-  it('preenche rota e motorista quando o ônibus não está em uma rota ativa', () => {
+  it('preenche rota e motorista quando faltam na posição', () => {
     const [veiculo] = paraVeiculos([{ ...posicao, rota: null, motorista: null }]);
     expect(veiculo.rota).toBe('Sem rota ativa');
-    expect(veiculo.motorista).toBe('Sem motorista na rota');
+    expect(veiculo.motorista).toBe('Quem compartilha não identificado');
   });
 });
 

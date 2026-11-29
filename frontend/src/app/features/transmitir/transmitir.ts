@@ -1,4 +1,4 @@
-import { Component, OnDestroy, inject, signal } from '@angular/core';
+import { Component, HostListener, OnDestroy, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ApiService } from '../../core/api/api.service';
 import { paraErroApi } from '../../core/api/erro-api';
@@ -23,6 +23,7 @@ export class Transmitir implements OnDestroy {
   private relogio: number | null = null;
   private ultimoEnvio: number | null = null;
   private ultimaEnviada: Leitura | null = null;
+  private wakeLock: WakeLockSentinel | null = null;
 
   protected readonly onibus = signal<Onibus[]>([]);
   protected readonly onibusId = signal<number | null>(null);
@@ -31,6 +32,7 @@ export class Transmitir implements OnDestroy {
   protected readonly erro = signal<string | null>(null);
   protected readonly leitura = signal<Leitura | null>(null);
   protected readonly envio = signal<'aguardando' | 'enviado' | 'falhou'>('aguardando');
+  protected readonly telaTravada = signal(false);
 
   constructor() {
     this.tempoReal.conectar();
@@ -39,6 +41,13 @@ export class Transmitir implements OnDestroy {
 
   ngOnDestroy(): void {
     this.parar();
+  }
+
+  @HostListener('document:visibilitychange')
+  protected aoMudarVisibilidade(): void {
+    if (document.visibilityState === 'visible' && this.compartilhando()) {
+      void this.ativarWakeLock();
+    }
   }
 
   protected async carregar(): Promise<void> {
@@ -73,6 +82,7 @@ export class Transmitir implements OnDestroy {
       { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 },
     );
     this.compartilhando.set(true);
+    void this.ativarWakeLock();
   }
 
   protected parar(): void {
@@ -83,7 +93,38 @@ export class Transmitir implements OnDestroy {
     this.ultimoEnvio = null;
     this.ultimaEnviada = null;
     this.compartilhando.set(false);
+    void this.liberarWakeLock();
     if (estavaCompartilhando && id !== null) void this.retirarDoMapa(id);
+  }
+
+  private async ativarWakeLock(): Promise<void> {
+    if (!('wakeLock' in navigator)) {
+      this.telaTravada.set(false);
+      return;
+    }
+    try {
+      await this.liberarWakeLock();
+      this.wakeLock = await navigator.wakeLock.request('screen');
+      this.wakeLock.addEventListener('release', () => {
+        this.wakeLock = null;
+        this.telaTravada.set(false);
+      });
+      this.telaTravada.set(true);
+    } catch {
+      this.telaTravada.set(false);
+    }
+  }
+
+  private async liberarWakeLock(): Promise<void> {
+    const atual = this.wakeLock;
+    this.wakeLock = null;
+    this.telaTravada.set(false);
+    if (!atual) return;
+    try {
+      await atual.release();
+    } catch {
+      /* já liberado */
+    }
   }
 
   private async retirarDoMapa(onibusId: number): Promise<void> {

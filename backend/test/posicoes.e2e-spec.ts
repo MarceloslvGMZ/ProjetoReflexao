@@ -34,7 +34,13 @@ describe('Posições (e2e)', () => {
 
     const lista = await api.get('/posicoes').expect(200);
     expect(lista.body).toHaveLength(1);
-    expect(lista.body[0]).toMatchObject({ onibusId: 1, placa: 'ABC1D23', latitude: -23.6, longitude: -46.7 });
+    expect(lista.body[0]).toMatchObject({
+      onibusId: 1,
+      placa: 'ABC1D23',
+      latitude: -23.6,
+      longitude: -46.7,
+      motorista: 'Administrador',
+    });
   });
 
   it('rejeita ônibus inexistente e coordenada inválida', async () => {

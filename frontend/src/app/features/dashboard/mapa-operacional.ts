@@ -12,11 +12,14 @@ import {
   viewChild,
 } from '@angular/core';
 import * as L from 'leaflet';
-import { COR_IDA, COR_VOLTA, DESLOCAMENTO_VOLTA_M, deslocarPontos } from '../../shared/trajeto-visual';
+import { COR_IDA, COR_RESTANTE, COR_VOLTA, DESLOCAMENTO_VOLTA_M, deslocarPontos } from '../../shared/trajeto-visual';
 import { DURACAO_ANIMACAO_MS, interpolar } from './marcador-animacao';
 import { gravarVistaMapa, lerVistaMapa } from './mapa-vista';
 import { fichaDoVeiculo, type VeiculoMapa } from './posicao-frota';
-import type { TrajetoRota } from './tracado-rota';
+import type { PontoRota, TrajetoRota } from './tracado-rota';
+
+/** Um nível abaixo do zoom máximo (19): rua bem próxima do ônibus. */
+const ZOOM_ACOMPANHAR = 18;
 
 @Component({
   selector: 'app-mapa-operacional',
@@ -26,6 +29,8 @@ import type { TrajetoRota } from './tracado-rota';
 export class MapaOperacional implements OnDestroy {
   readonly veiculos = input<readonly VeiculoMapa[]>([]);
   readonly trajetos = input<readonly TrajetoRota[]>([]);
+  /** Linha da posição atual até o destino, recalculada em tempo real. */
+  readonly linhaRestante = input<readonly PontoRota[]>([]);
   /** Quando informado, a câmera acompanha esse ônibus a cada atualização. */
   readonly seguirId = input<number | null>(null);
   /** A tela cheia abre o mapa mesmo antes de chegar a primeira posição. */
@@ -34,6 +39,8 @@ export class MapaOperacional implements OnDestroy {
   readonly interativo = input(false);
   /** Usuário arrastou o mapa enquanto o acompanhamento estava ativo. */
   readonly seguirInterrompido = output<void>();
+  /** Clique no marcador ou na ficha do ônibus. */
+  readonly veiculoClicado = output<number>();
 
   private readonly zona = inject(NgZone);
   private readonly superficie = viewChild.required<ElementRef<HTMLElement>>('superficie');
@@ -41,6 +48,7 @@ export class MapaOperacional implements OnDestroy {
   private mapa: L.Map | null = null;
   private readonly camada = L.layerGroup();
   private readonly camadaRota = L.layerGroup();
+  private readonly camadaRestante = L.layerGroup();
   private readonly marcadores = new Map<number, L.Marker>();
   private readonly animacoes = new Map<number, number>();
   private observador: ResizeObserver | null = null;
@@ -48,6 +56,7 @@ export class MapaOperacional implements OnDestroy {
   private enquadrou = false;
   private assinaturaFichas = '';
   private assinaturaRota = '';
+  private assinaturaRestante = '';
   private ultimoSeguirId: number | null = null;
 
   constructor() {
@@ -56,6 +65,7 @@ export class MapaOperacional implements OnDestroy {
     effect(() => {
       this.veiculos();
       this.trajetos();
+      this.linhaRestante();
       this.seguirId();
       this.fichasAbertas();
       this.desenhar();
@@ -73,6 +83,7 @@ export class MapaOperacional implements OnDestroy {
     if (!mapa) return;
     this.desenharVeiculos(mapa);
     this.desenharRotas(mapa);
+    this.desenharRestante();
   }
 
   private desenharVeiculos(mapa: L.Map): void {
@@ -106,6 +117,12 @@ export class MapaOperacional implements OnDestroy {
           interactive: this.interativo(),
           className: 'ficha-balao',
         });
+        if (this.interativo()) {
+          marcador.on('click', (evento) => {
+            L.DomEvent.stopPropagation(evento);
+            this.zona.run(() => this.emitirSelecao(veiculo.id));
+          });
+        }
         marcador.addTo(this.camada);
         this.marcadores.set(veiculo.id, marcador);
         continue;
@@ -142,10 +159,14 @@ export class MapaOperacional implements OnDestroy {
       if (alvo) {
         const acabouDeAtivar = this.ultimoSeguirId !== seguir;
         this.ultimoSeguirId = seguir;
-        mapa.panTo([alvo.latitude, alvo.longitude], {
-          animate: !acabouDeAtivar,
-          duration: 0.6,
-        });
+        if (acabouDeAtivar) {
+          mapa.setView([alvo.latitude, alvo.longitude], ZOOM_ACOMPANHAR, {
+            animate: true,
+            duration: 0.6,
+          });
+        } else {
+          mapa.panTo([alvo.latitude, alvo.longitude], { animate: true, duration: 0.6 });
+        }
         this.enquadrou = true;
         return;
       }
@@ -193,25 +214,40 @@ export class MapaOperacional implements OnDestroy {
 
   private desenharRotas(mapa: L.Map): void {
     const trajetos = this.trajetos();
-    const assinatura = trajetos
-      .map(
-        (trajeto) =>
-          `${trajeto.rotaId}:${trajeto.linha.length}:${trajeto.linhaVolta?.length ?? 0}:${trajeto.duracaoSegundos}`,
-      )
-      .join('|');
+    const temRestante = this.linhaRestante().length >= 2;
+    const assinatura =
+      trajetos
+        .map(
+          (trajeto) =>
+            `${trajeto.rotaId}:${trajeto.linha.length}:${trajeto.linhaVolta?.length ?? 0}:${trajeto.duracaoSegundos}`,
+        )
+        .join('|') + `|r:${temRestante ? 1 : 0}`;
     if (assinatura === this.assinaturaRota) return;
     this.assinaturaRota = assinatura;
 
     this.camadaRota.clearLayers();
     const coordenadas: L.LatLngExpression[] = [];
+    const opacidadePlano = temRestante ? 0.35 : 0.9;
     for (const trajeto of trajetos) {
-      coordenadas.push(...tracado(this.camadaRota, trajeto.linha, COR_IDA, 0));
-      coordenadas.push(...tracado(this.camadaRota, trajeto.linhaVolta ?? [], COR_VOLTA, DESLOCAMENTO_VOLTA_M));
+      coordenadas.push(...tracado(this.camadaRota, trajeto.linha, COR_IDA, 0, opacidadePlano));
+      coordenadas.push(
+        ...tracado(this.camadaRota, trajeto.linhaVolta ?? [], COR_VOLTA, DESLOCAMENTO_VOLTA_M, opacidadePlano),
+      );
     }
     if (coordenadas.length === 0) return;
     if (this.seguirId() !== null) return;
     mapa.fitBounds(L.latLngBounds(coordenadas), { padding: [48, 48], maxZoom: 15 });
     this.enquadrou = true;
+  }
+
+  private desenharRestante(): void {
+    const linha = this.linhaRestante();
+    const assinatura = linha.map((ponto) => `${ponto.latitude.toFixed(5)},${ponto.longitude.toFixed(5)}`).join('|');
+    if (assinatura === this.assinaturaRestante) return;
+    this.assinaturaRestante = assinatura;
+    this.camadaRestante.clearLayers();
+    if (linha.length < 2) return;
+    tracado(this.camadaRestante, linha, COR_RESTANTE, 0, 1, 6);
   }
 
   /** Sem vista salva e sem veículos, o mapa ainda não é criado. */
@@ -241,6 +277,7 @@ export class MapaOperacional implements OnDestroy {
       noWrap: true,
     }).addTo(mapa);
     this.camadaRota.addTo(mapa);
+    this.camadaRestante.addTo(mapa);
     this.camada.addTo(mapa);
     mapa.on('moveend', () => this.lembrar(mapa));
     if (interativo) {
@@ -255,7 +292,7 @@ export class MapaOperacional implements OnDestroy {
         evento.stopPropagation();
         const id = Number(alvo.dataset['onibus']);
         if (!Number.isInteger(id)) return;
-        this.zona.run(() => this.alternarFicha(id));
+        this.zona.run(() => this.emitirSelecao(id));
       });
     }
     this.observador = new ResizeObserver(() => mapa.invalidateSize());
@@ -272,13 +309,9 @@ export class MapaOperacional implements OnDestroy {
     return mapa;
   }
 
-  private alternarFicha(id: number): void {
-    this.fichasAbertas.update((atual) => {
-      const proxima = new Set(atual);
-      if (proxima.has(id)) proxima.delete(id);
-      else proxima.add(id);
-      return proxima;
-    });
+  private emitirSelecao(id: number): void {
+    this.fichasAbertas.update(() => new Set([id]));
+    this.veiculoClicado.emit(id);
   }
 
   private lembrar(mapa: L.Map): void {
@@ -292,13 +325,15 @@ function tracado(
   linha: readonly { nome?: string; latitude: number; longitude: number }[],
   cor: string,
   metros: number,
+  opacity = 0.9,
+  weight = 5,
 ): L.LatLngExpression[] {
   const coordenadas = deslocarPontos(
     linha.map((ponto) => ({ nome: ponto.nome ?? '', latitude: ponto.latitude, longitude: ponto.longitude })),
     metros,
   ).map((ponto) => [ponto.latitude, ponto.longitude] as L.LatLngExpression);
   if (coordenadas.length >= 2) {
-    L.polyline(coordenadas, { color: cor, weight: 5, opacity: 0.9 }).addTo(camada);
+    L.polyline(coordenadas, { color: cor, weight, opacity }).addTo(camada);
   }
   return coordenadas;
 }
