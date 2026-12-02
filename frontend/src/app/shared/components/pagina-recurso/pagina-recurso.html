@@ -112,6 +112,7 @@
       [somenteLeitura]="store.modal() === 'editar' ? config().somenteLeituraNaEdicao ?? [] : []"
       [rotuloEnviar]="store.modal() === 'editar' ? 'Salvar' : config().rotuloNovo"
       (salvo)="store.aposSalvar()"
+      (falhou)="store.aposFalhaSalvar($event)"
       (cancelado)="store.fechar()"
     />
   </app-modal>

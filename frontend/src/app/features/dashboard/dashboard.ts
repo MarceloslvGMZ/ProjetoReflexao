@@ -135,4 +135,9 @@ export class Dashboard {
     this.avisos.atualizar();
     this.dados.reload();
   }
+
+  protected ocorrenciaFalhou(mensagens: string[]): void {
+    this.novaOcorrencia.set(false);
+    this.toast.erro(mensagens.join(' ') || 'Não foi possível registrar a ocorrência.');
+  }
 }

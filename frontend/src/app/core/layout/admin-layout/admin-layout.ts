@@ -61,6 +61,11 @@ export class AdminLayout {
     this.toast.sucesso('Senha alterada.');
   }
 
+  protected senhaFalhou(mensagens: string[]): void {
+    this.trocandoSenha.set(false);
+    this.toast.erro(mensagens.join(' ') || 'Não foi possível alterar a senha.');
+  }
+
   private async carregarOcorrencias(): Promise<void> {
     try {
       this.lista.set(await this.recursos.listar<Ocorrencia>('ocorrencias'));

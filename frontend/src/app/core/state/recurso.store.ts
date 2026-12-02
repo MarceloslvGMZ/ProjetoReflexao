@@ -88,6 +88,12 @@ export class RecursoStore {
     await this.carregar();
   }
 
+  /** Fecha o modal e mostra o toast; o formulário não precisa ficar aberto por cima do aviso. */
+  aposFalhaSalvar(mensagens: readonly string[]): void {
+    this.fechar();
+    this.toast.erro(mensagens.join(' ') || 'Não foi possível salvar.');
+  }
+
   pedirExclusao(item: Registro): void {
     this.confirmando.set(item);
   }
@@ -103,7 +109,6 @@ export class RecursoStore {
     try {
       await this.recursos.remover(this.config().recurso, item.id);
       this.toast.sucesso('Registro excluído.');
-      this.confirmando.set(null);
       this.referencias.invalidar(this.config().recurso);
       this.avisos.atualizar();
       await this.carregar();
@@ -111,6 +116,7 @@ export class RecursoStore {
       this.toast.erro(paraErroApi(erro).mensagens.join(' '));
     } finally {
       this.excluindo.set(false);
+      this.confirmando.set(null);
     }
   }
 

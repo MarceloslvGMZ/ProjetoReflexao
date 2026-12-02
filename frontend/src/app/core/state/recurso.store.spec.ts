@@ -72,4 +72,24 @@ describe('RecursoStore', () => {
     expect(store.itens()).toEqual([]);
     expect(TestBed.inject(ToastService).itens()[0]?.texto).toBe('Registro excluído.');
   });
+
+  it('fecha o diálogo de exclusão também quando a API recusa', async () => {
+    store.pedirExclusao({ id: 4, placa: 'ABC1D23' });
+    const exclusao = store.confirmarExclusao();
+    http
+      .expectOne({ method: 'DELETE', url: `${environment.apiUrl}/onibus/4` })
+      .flush({ statusCode: 409, message: 'Ônibus está vinculado a outros registros' }, { status: 409, statusText: 'Conflict' });
+    await exclusao;
+
+    expect(store.confirmando()).toBeNull();
+    expect(TestBed.inject(ToastService).itens()[0]?.texto).toContain('vinculado');
+  });
+
+  it('fecha o modal de formulário após falha ao salvar', () => {
+    store.abrirCriacao();
+    expect(store.modal()).toBe('criar');
+    store.aposFalhaSalvar(['Rota está vinculada a uma ou mais ocorrências']);
+    expect(store.modal()).toBe('fechado');
+    expect(TestBed.inject(ToastService).itens()[0]?.tipo).toBe('erro');
+  });
 });
