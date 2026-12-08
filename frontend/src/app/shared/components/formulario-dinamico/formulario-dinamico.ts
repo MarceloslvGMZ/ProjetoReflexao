@@ -69,8 +69,6 @@ export class FormularioDinamico {
   readonly botaoCheio = input(false);
 
   readonly salvo = output<unknown>();
-  /** Erros da API após o envio. Telas em modal podem fechar e mostrar toast. */
-  readonly falhou = output<string[]>();
   readonly cancelado = output();
 
   protected readonly idPrefixo = `formulario-${++proximoId}`;
@@ -145,9 +143,7 @@ export class FormularioDinamico {
       this.referencias.invalidar(descricao.recurso);
       this.salvo.emit(resposta);
     } catch (erro) {
-      const mensagens = paraErroApi(erro).mensagens;
-      this.exibirErrosDoServidor(estrutura, mensagens);
-      this.falhou.emit(mensagens);
+      this.exibirErrosDoServidor(estrutura, paraErroApi(erro).mensagens);
     } finally {
       this.enviando.set(false);
     }

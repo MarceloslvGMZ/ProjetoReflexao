@@ -84,12 +84,4 @@ describe('RecursoStore', () => {
     expect(store.confirmando()).toBeNull();
     expect(TestBed.inject(ToastService).itens()[0]?.texto).toContain('vinculado');
   });
-
-  it('fecha o modal de formulário após falha ao salvar', () => {
-    store.abrirCriacao();
-    expect(store.modal()).toBe('criar');
-    store.aposFalhaSalvar(['Rota está vinculada a uma ou mais ocorrências']);
-    expect(store.modal()).toBe('fechado');
-    expect(TestBed.inject(ToastService).itens()[0]?.tipo).toBe('erro');
-  });
 });

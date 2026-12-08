@@ -127,6 +127,8 @@ describe('FormularioDinamico', () => {
     expect(elemento.querySelector('[data-erros-gerais]')?.textContent).toContain(
       'Já existe uma pessoa com esse CPF',
     );
+    expect(campo('Nome')?.value).toBe('Ana');
+    expect(campo('CPF')?.value).toBe('111');
   });
 
   it('em edição, busca o registro, bloqueia os somente leitura e envia via PUT com o id', async () => {

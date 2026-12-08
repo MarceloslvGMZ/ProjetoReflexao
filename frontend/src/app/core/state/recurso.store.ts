@@ -88,12 +88,6 @@ export class RecursoStore {
     await this.carregar();
   }
 
-  /** Fecha o modal e mostra o toast; o formulário não precisa ficar aberto por cima do aviso. */
-  aposFalhaSalvar(mensagens: readonly string[]): void {
-    this.fechar();
-    this.toast.erro(mensagens.join(' ') || 'Não foi possível salvar.');
-  }
-
   pedirExclusao(item: Registro): void {
     this.confirmando.set(item);
   }
