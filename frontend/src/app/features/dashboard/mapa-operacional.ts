@@ -11,7 +11,14 @@ import {
   signal,
   viewChild,
 } from '@angular/core';
-import * as L from 'leaflet';
+import {
+  GeoJSONSource,
+  LngLatBounds,
+  Map as MapaGl,
+  Marker,
+  NavigationControl,
+  setWorkerUrl,
+} from 'maplibre-gl';
 import { COR_IDA, COR_RESTANTE, COR_VOLTA, DESLOCAMENTO_VOLTA_M, deslocarPontos } from '../../shared/trajeto-visual';
 import { DURACAO_ANIMACAO_MS, interpolar } from './marcador-animacao';
 import { gravarVistaMapa, lerVistaMapa } from './mapa-vista';
@@ -20,6 +27,12 @@ import type { PontoRota, TrajetoRota } from './tracado-rota';
 
 /** Um nível abaixo do zoom máximo (19): rua bem próxima do ônibus. */
 const ZOOM_ACOMPANHAR = 18;
+const ESTILO_MAPA = 'https://tiles.openfreemap.org/styles/liberty';
+const FONTE_IDA = 'rota-ida';
+const FONTE_VOLTA = 'rota-volta';
+const FONTE_RESTANTE = 'rota-restante';
+
+let workerPronto = false;
 
 @Component({
   selector: 'app-mapa-operacional',
@@ -45,15 +58,13 @@ export class MapaOperacional implements OnDestroy {
   private readonly zona = inject(NgZone);
   private readonly superficie = viewChild.required<ElementRef<HTMLElement>>('superficie');
   private readonly fichasAbertas = signal<ReadonlySet<number>>(new Set());
-  private mapa: L.Map | null = null;
-  private readonly camada = L.layerGroup();
-  private readonly camadaRota = L.layerGroup();
-  private readonly camadaRestante = L.layerGroup();
-  private readonly marcadores = new Map<number, L.Marker>();
+  private mapa: MapaGl | null = null;
+  private readonly marcadores = new Map<number, Marker>();
   private readonly animacoes = new Map<number, number>();
   private observador: ResizeObserver | null = null;
   /** Já existe um enquadramento persistido; novas posições não movem a câmera. */
   private enquadrou = false;
+  private camadasProntas = false;
   private assinaturaFichas = '';
   private assinaturaRota = '';
   private assinaturaRestante = '';
@@ -86,7 +97,7 @@ export class MapaOperacional implements OnDestroy {
     this.desenharRestante();
   }
 
-  private desenharVeiculos(mapa: L.Map): void {
+  private desenharVeiculos(mapa: MapaGl): void {
     const veiculos = this.veiculos().filter((veiculo) => !veiculo.desatualizada);
     const abertas = this.fichasAbertas();
     const presentes = new Set(veiculos.map((veiculo) => veiculo.id));
@@ -101,44 +112,26 @@ export class MapaOperacional implements OnDestroy {
     for (const veiculo of veiculos) {
       const existente = this.marcadores.get(veiculo.id);
       if (!existente) {
-        const marcador = L.marker([veiculo.latitude, veiculo.longitude], {
-          interactive: this.interativo(),
-          icon: L.divIcon({
-            className: '',
-            html: '<span style="display:block;width:14px;height:14px;border-radius:9999px;background:#14624c;border:2px solid white;box-shadow:0 0 0 1px #14624c"></span>',
-            iconSize: [14, 14],
-            iconAnchor: [7, 7],
-          }),
-        });
-        marcador.bindTooltip(fichaDoVeiculo(veiculo, abertas.has(veiculo.id)), {
-          direction: 'top',
-          permanent: true,
-          opacity: 1,
-          interactive: this.interativo(),
-          className: 'ficha-balao',
-        });
-        if (this.interativo()) {
-          marcador.on('click', (evento) => {
-            L.DomEvent.stopPropagation(evento);
-            this.zona.run(() => this.emitirSelecao(veiculo.id));
-          });
-        }
-        marcador.addTo(this.camada);
+        const marcador = new Marker({
+          element: this.criarElementoMarcador(veiculo, abertas.has(veiculo.id)),
+          anchor: 'center',
+        })
+          .setLngLat([veiculo.longitude, veiculo.latitude])
+          .addTo(mapa);
         this.marcadores.set(veiculo.id, marcador);
         continue;
       }
 
-      const atual = existente.getLatLng();
+      const atual = existente.getLngLat();
       const mudou =
         Math.abs(atual.lat - veiculo.latitude) > 1e-7 || Math.abs(atual.lng - veiculo.longitude) > 1e-7;
       if (mudou) {
-        this.animarMarcador(existente, veiculo.id, {
-          latitude: atual.lat,
-          longitude: atual.lng,
-        }, {
-          latitude: veiculo.latitude,
-          longitude: veiculo.longitude,
-        });
+        this.animarMarcador(
+          existente,
+          veiculo.id,
+          { latitude: atual.lat, longitude: atual.lng },
+          { latitude: veiculo.latitude, longitude: veiculo.longitude },
+        );
       }
     }
 
@@ -149,7 +142,8 @@ export class MapaOperacional implements OnDestroy {
       this.assinaturaFichas = assinaturaFichas;
       for (const veiculo of veiculos) {
         const marcador = this.marcadores.get(veiculo.id);
-        marcador?.setTooltipContent(fichaDoVeiculo(veiculo, abertas.has(veiculo.id)));
+        const ficha = marcador?.getElement().querySelector('.marcador-ficha');
+        if (ficha) ficha.innerHTML = fichaDoVeiculo(veiculo, abertas.has(veiculo.id));
       }
     }
 
@@ -160,12 +154,16 @@ export class MapaOperacional implements OnDestroy {
         const acabouDeAtivar = this.ultimoSeguirId !== seguir;
         this.ultimoSeguirId = seguir;
         if (acabouDeAtivar) {
-          mapa.setView([alvo.latitude, alvo.longitude], ZOOM_ACOMPANHAR, {
-            animate: true,
-            duration: 0.6,
+          mapa.easeTo({
+            center: [alvo.longitude, alvo.latitude],
+            zoom: ZOOM_ACOMPANHAR,
+            duration: 600,
           });
         } else {
-          mapa.panTo([alvo.latitude, alvo.longitude], { animate: true, duration: 0.6 });
+          mapa.easeTo({
+            center: [alvo.longitude, alvo.latitude],
+            duration: 600,
+          });
         }
         this.enquadrou = true;
         return;
@@ -175,16 +173,37 @@ export class MapaOperacional implements OnDestroy {
     }
 
     if (this.trajetos().length > 0 || veiculos.length === 0 || this.enquadrou) return;
-    mapa.fitBounds(L.latLngBounds(veiculos.map((veiculo) => [veiculo.latitude, veiculo.longitude])), {
-      padding: [32, 32],
-      maxZoom: 16,
-    });
+    this.enquadrar(
+      mapa,
+      veiculos.map((veiculo) => [veiculo.longitude, veiculo.latitude]),
+      32,
+      16,
+    );
     this.enquadrou = true;
     this.lembrar(mapa);
   }
 
+  private criarElementoMarcador(veiculo: VeiculoMapa, aberta: boolean): HTMLElement {
+    const raiz = document.createElement('div');
+    raiz.className = this.interativo() ? 'marcador-onibus' : 'marcador-onibus mapa-parado';
+    const ficha = document.createElement('div');
+    ficha.className = 'marcador-ficha';
+    ficha.innerHTML = fichaDoVeiculo(veiculo, aberta);
+    const ponto = document.createElement('span');
+    ponto.className = 'ponto-onibus';
+    raiz.append(ficha, ponto);
+    if (this.interativo()) {
+      raiz.addEventListener('click', (evento) => {
+        evento.preventDefault();
+        evento.stopPropagation();
+        this.zona.run(() => this.emitirSelecao(veiculo.id));
+      });
+    }
+    return raiz;
+  }
+
   private animarMarcador(
-    marcador: L.Marker,
+    marcador: Marker,
     id: number,
     de: { latitude: number; longitude: number },
     para: { latitude: number; longitude: number },
@@ -194,13 +213,13 @@ export class MapaOperacional implements OnDestroy {
     const passo = (agora: number) => {
       const progresso = (agora - inicio) / DURACAO_ANIMACAO_MS;
       const ponto = interpolar(de, para, progresso);
-      marcador.setLatLng([ponto.latitude, ponto.longitude]);
+      marcador.setLngLat([ponto.longitude, ponto.latitude]);
       if (progresso < 1) {
         this.animacoes.set(id, requestAnimationFrame(passo));
         return;
       }
       this.animacoes.delete(id);
-      marcador.setLatLng([para.latitude, para.longitude]);
+      marcador.setLngLat([para.longitude, para.latitude]);
     };
     this.animacoes.set(id, requestAnimationFrame(passo));
   }
@@ -212,7 +231,8 @@ export class MapaOperacional implements OnDestroy {
     this.animacoes.delete(id);
   }
 
-  private desenharRotas(mapa: L.Map): void {
+  private desenharRotas(mapa: MapaGl): void {
+    if (!this.camadasProntas) return;
     const trajetos = this.trajetos();
     const temRestante = this.linhaRestante().length >= 2;
     const assinatura =
@@ -225,88 +245,99 @@ export class MapaOperacional implements OnDestroy {
     if (assinatura === this.assinaturaRota) return;
     this.assinaturaRota = assinatura;
 
-    this.camadaRota.clearLayers();
-    const coordenadas: L.LatLngExpression[] = [];
+    const ida = colecaoDasRotas(trajetos, 'ida');
+    const volta = colecaoDasRotas(trajetos, 'volta');
+    definirFonte(mapa, FONTE_IDA, ida);
+    definirFonte(mapa, FONTE_VOLTA, volta);
     const opacidadePlano = temRestante ? 0.35 : 0.9;
-    for (const trajeto of trajetos) {
-      coordenadas.push(...tracado(this.camadaRota, trajeto.linha, COR_IDA, 0, opacidadePlano));
-      coordenadas.push(
-        ...tracado(this.camadaRota, trajeto.linhaVolta ?? [], COR_VOLTA, DESLOCAMENTO_VOLTA_M, opacidadePlano),
-      );
-    }
+    mapa.setPaintProperty(FONTE_IDA, 'line-opacity', opacidadePlano);
+    mapa.setPaintProperty(FONTE_VOLTA, 'line-opacity', opacidadePlano);
+
+    const coordenadas = [...coordenadasDaColecao(ida), ...coordenadasDaColecao(volta)];
     if (coordenadas.length === 0) return;
     if (this.seguirId() !== null) return;
-    mapa.fitBounds(L.latLngBounds(coordenadas), { padding: [48, 48], maxZoom: 15 });
+    this.enquadrar(mapa, coordenadas, 48, 15);
     this.enquadrou = true;
   }
 
   private desenharRestante(): void {
+    const mapa = this.mapa;
+    if (!mapa || !this.camadasProntas) return;
     const linha = this.linhaRestante();
     const assinatura = linha.map((ponto) => `${ponto.latitude.toFixed(5)},${ponto.longitude.toFixed(5)}`).join('|');
     if (assinatura === this.assinaturaRestante) return;
     this.assinaturaRestante = assinatura;
-    this.camadaRestante.clearLayers();
-    if (linha.length < 2) return;
-    tracado(this.camadaRestante, linha, COR_RESTANTE, 0, 1, 6);
+    definirFonte(mapa, FONTE_RESTANTE, colecaoDaLinha(linha, 0));
   }
 
   /** Sem vista salva e sem veículos, o mapa ainda não é criado. */
-  private garantirMapa(): L.Map | null {
+  private garantirMapa(): MapaGl | null {
     if (this.mapa) return this.mapa;
     const vista = lerVistaMapa();
     if (!vista && this.veiculos().length === 0 && this.trajetos().length === 0 && !this.iniciarVazio()) return null;
 
+    garantirWorker();
     const elemento = this.superficie().nativeElement;
     const interativo = this.interativo();
-    const mapa = L.map(elemento, {
-      minZoom: 3,
-      maxBounds: L.latLngBounds([-85, -180], [85, 180]),
-      maxBoundsViscosity: 1,
-      dragging: interativo,
-      touchZoom: interativo,
-      scrollWheelZoom: interativo,
-      doubleClickZoom: interativo,
-      boxZoom: interativo,
-      keyboard: interativo,
-      zoomControl: interativo,
-    });
-    L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      attribution: '&copy; OpenStreetMap',
+    const mapa = new MapaGl({
+      container: elemento,
+      style: ESTILO_MAPA,
+      center: vista ? [vista.longitude, vista.latitude] : [-48.953, -16.328],
+      zoom: vista?.zoom ?? 12,
       minZoom: 3,
       maxZoom: 19,
-      noWrap: true,
-    }).addTo(mapa);
-    this.camadaRota.addTo(mapa);
-    this.camadaRestante.addTo(mapa);
-    this.camada.addTo(mapa);
-    mapa.on('moveend', () => this.lembrar(mapa));
+      maxBounds: [
+        [-180, -85],
+        [180, 85],
+      ],
+      interactive: interativo,
+      dragRotate: false,
+      pitchWithRotate: false,
+      touchPitch: false,
+      renderWorldCopies: false,
+      attributionControl: { compact: true },
+    });
     if (interativo) {
+      mapa.addControl(new NavigationControl({ showCompass: false }), 'top-left');
       mapa.on('dragstart', () => {
         if (this.seguirId() === null) return;
         this.zona.run(() => this.seguirInterrompido.emit());
       });
-      mapa.getContainer().addEventListener('click', (evento) => {
-        const alvo = (evento.target as Element | null)?.closest?.('[data-onibus]');
-        if (!(alvo instanceof HTMLElement)) return;
-        evento.preventDefault();
-        evento.stopPropagation();
-        const id = Number(alvo.dataset['onibus']);
-        if (!Number.isInteger(id)) return;
-        this.zona.run(() => this.emitirSelecao(id));
-      });
     }
-    this.observador = new ResizeObserver(() => mapa.invalidateSize());
+    mapa.on('moveend', () => this.lembrar(mapa));
+    mapa.on('load', () => {
+      this.prepararCamadas(mapa);
+      this.desenhar();
+    });
+    this.observador = new ResizeObserver(() => mapa.resize());
     this.observador.observe(elemento);
 
-    if (vista) {
-      mapa.setView([vista.latitude, vista.longitude], vista.zoom);
-      this.enquadrou = true;
-    } else if (this.veiculos().length === 0) {
-      mapa.setView([-16.328, -48.953], 12);
-    }
+    if (vista) this.enquadrou = true;
     this.mapa = mapa;
-    requestAnimationFrame(() => mapa.invalidateSize());
+    requestAnimationFrame(() => mapa.resize());
     return mapa;
+  }
+
+  private prepararCamadas(mapa: MapaGl): void {
+    if (this.camadasProntas) return;
+    adicionarLinha(mapa, FONTE_IDA, COR_IDA, 5);
+    adicionarLinha(mapa, FONTE_VOLTA, COR_VOLTA, 5);
+    adicionarLinha(mapa, FONTE_RESTANTE, COR_RESTANTE, 6);
+    this.camadasProntas = true;
+    this.assinaturaRota = '';
+    this.assinaturaRestante = '';
+  }
+
+  private enquadrar(
+    mapa: MapaGl,
+    coordenadas: readonly [number, number][],
+    padding: number,
+    maxZoom: number,
+  ): void {
+    if (coordenadas.length === 0) return;
+    const limites = new LngLatBounds(coordenadas[0], coordenadas[0]);
+    for (const ponto of coordenadas) limites.extend(ponto);
+    mapa.fitBounds(limites, { padding, maxZoom });
   }
 
   private emitirSelecao(id: number): void {
@@ -314,26 +345,79 @@ export class MapaOperacional implements OnDestroy {
     this.veiculoClicado.emit(id);
   }
 
-  private lembrar(mapa: L.Map): void {
+  private lembrar(mapa: MapaGl): void {
     const centro = mapa.getCenter();
     gravarVistaMapa({ latitude: centro.lat, longitude: centro.lng, zoom: mapa.getZoom() });
   }
 }
 
-function tracado(
-  camada: L.LayerGroup,
+function garantirWorker(): void {
+  if (workerPronto) return;
+  setWorkerUrl(new URL('maplibre-gl-worker.mjs', document.baseURI).href);
+  workerPronto = true;
+}
+
+function adicionarLinha(mapa: MapaGl, id: string, cor: string, largura: number): void {
+  mapa.addSource(id, { type: 'geojson', data: colecaoVazia() });
+  mapa.addLayer({
+    id,
+    type: 'line',
+    source: id,
+    layout: { 'line-join': 'round', 'line-cap': 'round' },
+    paint: { 'line-color': cor, 'line-width': largura, 'line-opacity': 0.9 },
+  });
+}
+
+function definirFonte(mapa: MapaGl, id: string, dados: GeoJSON.FeatureCollection<GeoJSON.LineString>): void {
+  const fonte = mapa.getSource(id);
+  if (fonte instanceof GeoJSONSource) void fonte.setData(dados);
+}
+
+function colecaoVazia(): GeoJSON.FeatureCollection<GeoJSON.LineString> {
+  return { type: 'FeatureCollection', features: [] };
+}
+
+function colecaoDasRotas(
+  trajetos: readonly TrajetoRota[],
+  sentido: 'ida' | 'volta',
+): GeoJSON.FeatureCollection<GeoJSON.LineString> {
+  const features: GeoJSON.Feature<GeoJSON.LineString>[] = [];
+  for (const trajeto of trajetos) {
+    const linha = sentido === 'ida' ? trajeto.linha : (trajeto.linhaVolta ?? []);
+    const colecao = colecaoDaLinha(linha, sentido === 'volta' ? DESLOCAMENTO_VOLTA_M : 0);
+    features.push(...colecao.features);
+  }
+  return { type: 'FeatureCollection', features };
+}
+
+function colecaoDaLinha(
   linha: readonly { nome?: string; latitude: number; longitude: number }[],
-  cor: string,
   metros: number,
-  opacity = 0.9,
-  weight = 5,
-): L.LatLngExpression[] {
-  const coordenadas = deslocarPontos(
+): GeoJSON.FeatureCollection<GeoJSON.LineString> {
+  const pontos = deslocarPontos(
     linha.map((ponto) => ({ nome: ponto.nome ?? '', latitude: ponto.latitude, longitude: ponto.longitude })),
     metros,
-  ).map((ponto) => [ponto.latitude, ponto.longitude] as L.LatLngExpression);
-  if (coordenadas.length >= 2) {
-    L.polyline(coordenadas, { color: cor, weight, opacity }).addTo(camada);
-  }
-  return coordenadas;
+  );
+  if (pontos.length < 2) return colecaoVazia();
+  return {
+    type: 'FeatureCollection',
+    features: [
+      {
+        type: 'Feature',
+        properties: {},
+        geometry: {
+          type: 'LineString',
+          coordinates: pontos.map((ponto) => [ponto.longitude, ponto.latitude]),
+        },
+      },
+    ],
+  };
+}
+
+function coordenadasDaColecao(
+  colecao: GeoJSON.FeatureCollection<GeoJSON.LineString>,
+): [number, number][] {
+  return colecao.features.flatMap((feature) =>
+    feature.geometry.coordinates.map((ponto) => [ponto[0], ponto[1]] as [number, number]),
+  );
 }

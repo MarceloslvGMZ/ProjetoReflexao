@@ -1,4 +1,5 @@
 @import 'leaflet/dist/leaflet.css';
+@import 'maplibre-gl/dist/maplibre-gl.css';
 @import 'tailwindcss';
 
 @theme {
@@ -80,17 +81,45 @@
   cursor: default;
 }
 
-.leaflet-tooltip.ficha-balao {
-  padding: 0;
-  background: transparent;
-  border: none;
-  box-shadow: none;
-  color: inherit;
-  white-space: normal;
+.maplibregl-map {
+  font: inherit;
 }
 
-.leaflet-tooltip.ficha-balao::before {
-  border-top-color: var(--color-papel-cartao);
+.maplibregl-canvas {
+  outline: none;
+}
+
+.mapa-parado .maplibregl-canvas,
+.marcador-onibus.mapa-parado {
+  cursor: default;
+}
+
+.marcador-onibus {
+  position: relative;
+  width: 14px;
+  height: 14px;
+}
+
+.marcador-onibus.mapa-parado {
+  pointer-events: none;
+}
+
+.marcador-ficha {
+  position: absolute;
+  bottom: calc(100% + 10px);
+  left: 50%;
+  z-index: 1;
+  transform: translateX(-50%);
+}
+
+.ponto-onibus {
+  display: block;
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: #14624c;
+  border: 2px solid white;
+  box-shadow: 0 0 0 1px #14624c;
 }
 
 .ficha-onibus {
